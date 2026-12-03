@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6 - 2026-12-03
+
+- Keep a running local estimate of what Claude and Codex cost since each one ran past its
+  plan, in `out-of-plan-spend.json`, so Agent Lanes can show it while you are paying. The
+  total survives ended sessions and resets when your included usage comes back.
+- Correct those estimates: count Codex reasoning tokens once, include paid context-analysis
+  runs, add GPT-6.2 Sol and Astra rates, and hide a total that cannot be worked out reliably
+  instead of showing a wrong one.
+
 ## 1.0.5 - 2026-10-27
 
 - Show the colored Codex CLI usage box when the Codex TUI runs its sessions through the
