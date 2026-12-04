@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-04
 
 - Keep counting out-of-plan spend through a failed limits check when the used-up window could
   not have reset during it; the total used to drop that spend and stay hidden until the plan reset.
@@ -10,6 +10,10 @@
 - Price Codex Fast at Codex's own multipliers (2.5x for GPT-6 and 6.1, 2x for 6.2), bill Codex
   cache writes as plain input, add GPT-6.1 and 6.2 credit rates, and never price Codex's free
   auto-review worker.
+- Retry a failed limits check after about 10 seconds instead of 30 when it never reached the
+  provider, and for Codex.
+- Keep the test suite out of the real `~/.konvu/telemetry`: running it on a Mac used to mark a
+  live out-of-plan total as uncertain.
 
 ## 1.0.7 - 2026-12-04
 
