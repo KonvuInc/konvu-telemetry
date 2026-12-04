@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry.context_drift import _event_text
 from konvu_telemetry.context_map import (

@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry.display import (
     ANSI_ESCAPE,

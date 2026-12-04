@@ -37,8 +37,8 @@ CLAUDE_IDLE_POLL_INTERVAL_SECONDS = 5 * 60.0
 RATE_LIMIT_BACKOFF_SECONDS = 20.0
 RATE_LIMIT_MAX_BACKOFF_SECONDS = 30 * 60.0
 TRANSIENT_FAILURE_MAX_BACKOFF_SECONDS = 15 * 60.0
-# Failures that never reached Anthropic, and Codex's local app-server, retry from 30s instead of the 2-minute poll.
-QUICK_RETRY_SECONDS = 30.0
+# Failures that never reached Anthropic, and Codex's local app-server, retry from 10s instead of the 2-minute poll.
+QUICK_RETRY_SECONDS = 10.0
 QUICK_RETRY_FAILURES = frozenset({"network_error", "credentials_unavailable"})
 TRANSIENT_JITTER_FRACTION = 0.2
 # Kept through two misses: a keychain read can fail while the Mac wakes, and a token can expire until its CLI refreshes it.
@@ -689,7 +689,7 @@ def _transient_failure_delay(
     failures: int,
     retry_after_seconds: float | None,
 ) -> float:
-    """Double from 30s or 2 minutes per consecutive failure, with jitter so retries do not line up."""
+    """Double from 10s or 2 minutes per consecutive failure, with jitter so retries do not line up."""
     base = (
         QUICK_RETRY_SECONDS
         if provider == "codex" or failure in QUICK_RETRY_FAILURES

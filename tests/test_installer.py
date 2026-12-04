@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry import cli, installer
 from konvu_telemetry.config import package_version
@@ -154,6 +155,10 @@ class InstallerTests(unittest.TestCase):
 
             with (
                 patch.object(installer.Path, "home", return_value=home),
+                patch.dict(
+                    os.environ,
+                    {"KONVU_LIVE_USAGE_HOME": str(home / ".konvu" / "telemetry")},
+                ),
                 patch.object(installer.sys, "platform", "darwin"),
                 patch.object(installer, "validate_integrations"),
                 patch.object(installer, "install_launcher"),

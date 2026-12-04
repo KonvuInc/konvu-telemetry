@@ -21,6 +21,15 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.14"
+      # Move the reviewed pin to LiteLLM's current main; the pull request below is where the bump gets reviewed.
+      - name: Pin the latest LiteLLM commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api repos/BerriAI/litellm/commits/main --jq .sha)
+          [[ "$latest" =~ ^[0-9a-f]{40}$ ]]
+          sed -i -E "s/^LITELLM_COMMIT = \"[0-9a-f]{40}\"$/LITELLM_COMMIT = \"$latest\"/" scripts/update_pricing.py
+          grep -qx "LITELLM_COMMIT = \"$latest\"" scripts/update_pricing.py
       - run: python scripts/update_pricing.py
       - id: changes
         run: |
@@ -41,7 +50,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git add NOTICE src/konvu_telemetry/pricing.json
+          git add NOTICE scripts/update_pricing.py src/konvu_telemetry/pricing.json
           git commit -m "Update bundled model pricing"
           git push origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" --title "Update bundled model pricing" --body "Refreshes the validated LiteLLM pricing snapshot and its recorded SHA-256."
+          gh pr create --base main --head "$BRANCH" --title "Update bundled model pricing" --body "Moves the LiteLLM pin to its latest commit and refreshes the validated pricing snapshot and its recorded SHA-256."

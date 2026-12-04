@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Keep counting out-of-plan spend through a failed limits check when the used-up window could
+  not have reset during it; the total used to drop that spend and stay hidden until the plan reset.
+- Refresh model prices from LiteLLM's latest snapshot (adds Claude Fable 5.2, Haiku 5.5,
+  Mythos 5.2, GPT-6.1 Sol and Terra, among others), price Haiku 5.5 prompts over 100k tokens at
+  their higher rates, and let the weekly pricing job move to LiteLLM's newest commit by itself.
+- Price Codex Fast at Codex's own multipliers (2.5x for GPT-6 and 6.1, 2x for 6.2), bill Codex
+  cache writes as plain input, add GPT-6.1 and 6.2 credit rates, and never price Codex's free
+  auto-review worker.
+
 ## 1.0.7 - 2026-12-04
 
 - Retry a failed limits check sooner: in about 30 seconds when the check never reached

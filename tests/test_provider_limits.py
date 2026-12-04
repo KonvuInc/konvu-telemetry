@@ -8,6 +8,7 @@ from threading import Thread
 import time
 from types import SimpleNamespace
 import unittest
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
@@ -883,18 +884,18 @@ class ProviderLimitsTests(unittest.TestCase):
             Mock(return_value=FetchResult({"windows": []})), codex
         )
 
-        poller.refresh(0)  # first failure, wait 30s
-        poller.refresh(30)  # second, wait 60s
-        poller.refresh(60)
+        poller.refresh(0)  # first failure, wait 10s
+        poller.refresh(10)  # second, wait 20s
+        poller.refresh(20)
         self.assertEqual(codex.call_count, 2)
-        poller.refresh(90)  # third, wait 120s
+        poller.refresh(30)  # third, wait 40s
         self.assertEqual(codex.call_count, 3)
-        poller.refresh(209)
+        poller.refresh(69)
         self.assertEqual(codex.call_count, 3)
-        poller.refresh(210)
+        poller.refresh(70)
         self.assertEqual(codex.call_count, 4)
 
-    def test_a_failure_that_never_reached_claude_retries_in_30_seconds(self) -> None:
+    def test_a_failure_that_never_reached_claude_retries_in_10_seconds(self) -> None:
         claude = Mock(
             side_effect=[
                 FetchResult({"windows": [{"used_percent": 7.0}]}),
@@ -908,14 +909,14 @@ class ProviderLimitsTests(unittest.TestCase):
         )
 
         poller.refresh(0)
-        poller.refresh(120)  # network error, wait 30s
-        kept = poller.refresh(150)["claude"]  # keychain miss, wait 60s
+        poller.refresh(120)  # network error, wait 10s
+        kept = poller.refresh(130)["claude"]  # keychain miss, wait 20s
         self.assertEqual(kept["windows"], [{"used_percent": 7.0}])
         self.assertEqual(kept["status"], "stale")
-        poller.refresh(209)
+        poller.refresh(149)
         self.assertEqual(claude.call_count, 3)
         self.assertEqual(
-            poller.refresh(210)["claude"]["windows"], [{"used_percent": 8.0}]
+            poller.refresh(150)["claude"]["windows"], [{"used_percent": 8.0}]
         )
 
     def test_a_keychain_miss_after_network_errors_keeps_the_limits(self) -> None:
@@ -933,8 +934,8 @@ class ProviderLimitsTests(unittest.TestCase):
 
         poller.refresh(0)
         poller.refresh(120)
-        poller.refresh(150)
-        kept = poller.refresh(210)["claude"]
+        poller.refresh(130)
+        kept = poller.refresh(150)["claude"]
         self.assertEqual(claude.call_count, 4)
         self.assertEqual(kept["windows"], [{"used_percent": 7.0}])
         self.assertEqual(kept["status"], "stale")
@@ -967,7 +968,7 @@ class ProviderLimitsTests(unittest.TestCase):
             side_effect=lambda low, high: high,
         ):
             self.assertEqual(
-                provider_limits._transient_failure_delay("codex", None, 1, None), 36.0
+                provider_limits._transient_failure_delay("codex", None, 1, None), 12.0
             )
             self.assertEqual(
                 provider_limits._transient_failure_delay(
