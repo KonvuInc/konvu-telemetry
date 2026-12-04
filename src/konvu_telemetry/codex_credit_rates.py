@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import re
 
 from .models import UsageEvent
-from .pricing import is_internal_codex_review
+from .pricing import fast_multiplier, is_internal_codex_review
 
 
 CODEX_CREDIT_EQUIVALENT_SOURCE = "https://learn.chatgpt.com/docs/pricing"
@@ -22,6 +22,10 @@ class CreditRate:
 
 # Credits per million tokens at Standard speed, published by OpenAI.
 CODEX_CREDIT_RATES: dict[str, CreditRate] = {
+    "gpt-6.2-astra": CreditRate(200, 10, 1_000),
+    "gpt-6.2-sol": CreditRate(50, 2.5, 250),
+    "gpt-6.1-sol": CreditRate(50, 2.5, 250),
+    "gpt-6.1-terra": CreditRate(25, 1.25, 125),
     "gpt-6-astra": CreditRate(250, 25, 1_250),
     "gpt-6-sol": CreditRate(50, 5, 250),
     "gpt-6-luna": CreditRate(2.5, 0.25, 12.5),
@@ -70,15 +74,7 @@ def codex_credit_equivalent(event: UsageEvent) -> float | None:
     rate = codex_credit_rate(event.model)
     if rate is None:
         return None
-    model = _canonical_model(event.model)
-    multiplier = (
-        2.5
-        if event.usage.speed == "fast"
-        and model.startswith(("gpt-6-", "gpt-5.6", "gpt-5.5"))
-        else 2.0
-        if event.usage.speed == "fast" and model.startswith("gpt-5.4")
-        else 1.0
-    )
+    multiplier = fast_multiplier(event, {})
     per_million = 1_000_000
     return multiplier * (
         (event.usage.input_tokens + event.usage.cache_write_tokens)

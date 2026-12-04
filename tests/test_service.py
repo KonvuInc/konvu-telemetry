@@ -1251,7 +1251,7 @@ class ServiceTests(unittest.TestCase):
             }
         }
         event = UsageEvent(
-            "codex",
+            "claude",
             "session",
             "one",
             0,
@@ -1263,6 +1263,43 @@ class ServiceTests(unittest.TestCase):
             "standard",
         )
         self.assertEqual(event_cost(event, prices), 6.0)
+        # Codex bills Fast as its own multiple of the standard rates instead.
+        codex = UsageEvent(
+            "codex",
+            "session",
+            "one",
+            0,
+            "gpt-6-sol",
+            Usage(1, 1, 0, 0, 0, 0, "fast"),
+            0,
+            False,
+            None,
+            "standard",
+        )
+        self.assertEqual(
+            event_cost(codex, prices | {"gpt-6-sol": prices["model"]}), 5.0
+        )
+
+    def test_haiku_5_5_prompts_over_100k_tokens_use_the_higher_rates(self) -> None:
+        prices = load_pricing()
+
+        def cost(input_tokens: int) -> float | None:
+            event = UsageEvent(
+                "claude",
+                "session",
+                "one",
+                0,
+                "claude-haiku-5-5",
+                Usage(input_tokens, 1_000_000, 0, 0, 0, 0, "standard"),
+                0,
+                False,
+                None,
+                "standard",
+            )
+            return event_cost(event, prices)
+
+        self.assertAlmostEqual(cost(100_000) or 0.0, 0.01 + 0.5)
+        self.assertAlmostEqual(cost(200_000) or 0.0, 0.1 + 2.5)
 
     def test_one_hour_cache_write_uses_the_published_rate(self) -> None:
         event = UsageEvent(
@@ -1270,14 +1307,14 @@ class ServiceTests(unittest.TestCase):
             "session",
             "one",
             0,
-            "claude-3-haiku-20240307",
+            "claude-haiku-4-5-20251001",
             Usage(0, 0, 1_000_000, 1_000_000, 0, 0, "standard"),
             0,
             False,
             None,
             "standard",
         )
-        self.assertEqual(event_cost(event, load_pricing()), 0.5)
+        self.assertEqual(event_cost(event, load_pricing()), 2.0)
 
     def test_flex_rates_are_used_when_available(self) -> None:
         prices = {

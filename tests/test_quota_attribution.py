@@ -60,11 +60,19 @@ def snapshot(used: float, sessions: list[dict[str, object]]) -> dict[str, object
 
 
 def billing_snapshot(
-    at: float, used: float = 100.0, status: str = "fresh"
+    at: float,
+    used: float = 100.0,
+    status: str = "fresh",
+    resets_at: float | None = None,
 ) -> dict[str, object]:
     result = snapshot(used, [])
     result["generated_at"] = datetime.fromtimestamp(at, timezone.utc).isoformat()
     result["account_quotas"]["claude"]["status"] = status
+    if resets_at is not None:
+        for window in result["account_quotas"]["claude"]["windows"]:
+            window["resets_at"] = datetime.fromtimestamp(
+                resets_at, timezone.utc
+            ).isoformat()
     return result
 
 
@@ -1463,7 +1471,9 @@ class QuotaAttributionTests(unittest.TestCase):
             patch.dict(os.environ, {"KONVU_LIVE_USAGE_HOME": directory}),
         ):
             cutoff = RUN_STARTED_AT - 10
-            apply_out_of_plan_accounting(billing_snapshot(cutoff))
+            apply_out_of_plan_accounting(
+                billing_snapshot(cutoff, resets_at=cutoff + 50)
+            )
             record_analysis_usage(
                 "claude",
                 "parent",
@@ -1474,7 +1484,9 @@ class QuotaAttributionTests(unittest.TestCase):
                 usage_mode="exhausted",
                 cost_usd=0.05,
             )
-            apply_out_of_plan_accounting(billing_snapshot(cutoff + 20))
+            apply_out_of_plan_accounting(
+                billing_snapshot(cutoff + 20, resets_at=cutoff + 50)
+            )
             record_analysis_usage(
                 "claude",
                 "parent",
@@ -1527,7 +1539,9 @@ class QuotaAttributionTests(unittest.TestCase):
             self.assertEqual(provider["spend_usd"], 0.0)
             self.assertFalse(provider["complete"])
 
-    def test_unknown_quota_excludes_coding_calls_during_gap(self) -> None:
+    def test_unknown_quota_excludes_coding_calls_when_the_plan_could_reset(
+        self,
+    ) -> None:
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.dict(os.environ, {"KONVU_LIVE_USAGE_HOME": directory}),
@@ -1538,12 +1552,12 @@ class QuotaAttributionTests(unittest.TestCase):
                 "usage_mode": "exhausted",
                 "_billing_events": events,
             }
-            first = billing_snapshot(cutoff)
+            first = billing_snapshot(cutoff, resets_at=cutoff + 50)
             first["sessions"] = [row]
             apply_out_of_plan_accounting(first)
             events.append({"timestamp": cutoff + 10, "cost_usd": 2.0})
             row["total_cost_usd"] = 7.0
-            fresh = billing_snapshot(cutoff + 20)
+            fresh = billing_snapshot(cutoff + 20, resets_at=cutoff + 50)
             fresh["sessions"] = [row]
             apply_out_of_plan_accounting(fresh)
             events.append({"timestamp": cutoff + 30, "cost_usd": 3.0})
@@ -1572,6 +1586,42 @@ class QuotaAttributionTests(unittest.TestCase):
             ]
             self.assertEqual(provider["spend_usd"], 6.0)
             self.assertFalse(provider["complete"])
+
+    def test_unknown_quota_counts_coding_calls_while_the_plan_cannot_reset(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"KONVU_LIVE_USAGE_HOME": directory}),
+        ):
+            cutoff = RUN_STARTED_AT - 10
+            events = [{"timestamp": cutoff - 5, "cost_usd": 5.0}]
+            row = session("coding", 5.0) | {
+                "usage_mode": "exhausted",
+                "_billing_events": events,
+            }
+            first = billing_snapshot(cutoff)
+            first["sessions"] = [row]
+            apply_out_of_plan_accounting(first)
+            events.append({"timestamp": cutoff + 10, "cost_usd": 2.0})
+            row["total_cost_usd"] = 7.0
+            fresh = billing_snapshot(cutoff + 20)
+            fresh["sessions"] = [row]
+            apply_out_of_plan_accounting(fresh)
+            events.append({"timestamp": cutoff + 30, "cost_usd": 3.0})
+            row["total_cost_usd"] = 10.0
+            stale = billing_snapshot(cutoff + 40, status="stale")
+            stale["sessions"] = [row]
+            apply_out_of_plan_accounting(stale)
+            recovery = billing_snapshot(cutoff + 60)
+            recovery["sessions"] = [row]
+            apply_out_of_plan_accounting(recovery)
+            provider = json.loads(out_of_plan_spend_path().read_text())["providers"][
+                "claude"
+            ]
+            # The used-up window resets hours later, so the failed check changed nothing.
+            self.assertEqual(provider["spend_usd"], 5.0)
+            self.assertTrue(provider["complete"])
 
     def test_late_session_counts_only_priced_work_since_provider_cutoff(self) -> None:
         with (

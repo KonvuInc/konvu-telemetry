@@ -124,6 +124,7 @@ def load_pricing() -> dict[str, dict[str, float]]:
             for suffix, label in (
                 ("_priority", "priority"),
                 ("_flex", "flex"),
+                ("_above_100k_tokens", "long"),
                 ("_above_200k_tokens", "long"),
                 ("_above_272k_tokens", "long"),
                 ("_above_200k_tokens_priority", "long_priority"),
@@ -137,7 +138,9 @@ def load_pricing() -> dict[str, dict[str, float]]:
                     if number is None:
                         continue
                     price[f"{field}_{label}"] = number
-                    if "above_200k" in suffix:
+                    if "above_100k" in suffix:
+                        price["long_context_threshold"] = 100_000.0
+                    elif "above_200k" in suffix:
                         price["long_context_threshold"] = 200_000.0
                     elif "above_272k" in suffix and not price["long_context_threshold"]:
                         price["long_context_threshold"] = 272_000.0
@@ -197,7 +200,8 @@ def cache_read_rate(model: str, prices: dict[str, dict[str, float]]) -> float | 
 
 
 def event_cost(event: UsageEvent, prices: dict[str, dict[str, float]]) -> float | None:
-    if not event.usage.complete:
+    # Codex's own review worker is free; keep it unpriced even if a refreshed table lists the model.
+    if not event.usage.complete or is_internal_codex_review(event):
         return None
     rates = price_for(event.model, prices)
     if rates is None:
@@ -213,8 +217,13 @@ def event_cost(event: UsageEvent, prices: dict[str, dict[str, float]]) -> float 
         long_rate = rates.get(f"{field}_long") if long_context else None
         base = float(long_rate) if isinstance(long_rate, (int, float)) else rates[field]
         if event.usage.speed == "fast":
-            premium = rates.get(
-                f"{field}_long_priority" if long_context else f"{field}_priority"
+            # Codex bills Fast as a multiple of its own rates, not at the API's priority rates.
+            premium = (
+                None
+                if event.provider == "codex"
+                else rates.get(
+                    f"{field}_long_priority" if long_context else f"{field}_priority"
+                )
             )
             return (
                 float(premium)
@@ -230,7 +239,10 @@ def event_cost(event: UsageEvent, prices: dict[str, dict[str, float]]) -> float 
 
     input_rate = rate_for("input")
     output_rate = rate_for("output")
-    cache_write_rate = rate_for("cache_write")
+    # Codex has no separate cache-write charge: written tokens cost plain input.
+    cache_write_rate = (
+        input_rate if event.provider == "codex" else rate_for("cache_write")
+    )
     one_hour_cache_write_rate = (
         rate_for("cache_write_one_hour")
         if "cache_write_one_hour" in rates
@@ -295,10 +307,12 @@ def fast_multiplier(event: UsageEvent, rates: dict[str, float]) -> float:
     """Return the documented Fast multiplier for a priced local model event."""
     if event.usage.speed != "fast":
         return 1.0
-    model = normalised_model(event.model)
+    model = (
+        normalised_model(event.model).removeprefix("openai/").removeprefix("chatgpt/")
+    )
     if event.provider == "codex":
-        if model.startswith(("gpt-5.6", "gpt-5.5")):
-            return 2.5
-        if model.startswith("gpt-5.4"):
+        if model.startswith(("gpt-6.2", "gpt-5.4")):
             return 2.0
+        if model.startswith(("gpt-6-", "gpt-6.1", "gpt-5.6", "gpt-5.5")):
+            return 2.5
     return rates.get("fast_multiplier", 1.0)

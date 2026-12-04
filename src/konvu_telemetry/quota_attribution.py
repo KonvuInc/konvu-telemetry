@@ -1087,6 +1087,21 @@ def _account_exhausted(account: object) -> bool | None:
     return False if ordinary and all(used is not None for used in ordinary) else None
 
 
+def _exhausted_until(account: object) -> float | None:
+    """When the last used-up 5h or weekly window resets: until then the plan stays exhausted, observed or not."""
+    if not isinstance(account, dict) or not isinstance(account.get("windows"), list):
+        return None
+    resets = [
+        _reset_timestamp(window.get("resets_at"))
+        for window in account["windows"]
+        if isinstance(window, dict)
+        and window.get("period") in {"five_hour", "weekly"}
+        and (_number(window.get("used_percent")) or 0.0) >= 100
+    ]
+    known = [reset for reset in resets if reset is not None]
+    return max(known) if known and len(known) == len(resets) else None
+
+
 def apply_usage_modes(snapshot: dict[str, object]) -> None:
     """Mark each session as included, exhausted, API-billed, or unknown."""
     sessions = snapshot.get("sessions")
@@ -1361,8 +1376,8 @@ def apply_out_of_plan_accounting(
         if exhaustion is None:
             mode = billing.get("mode")
             analysis_total, _ = _analysis_spend(analysis_runs, pricing_fingerprint)
+            # The gap only becomes uncertain once the next fresh reading shows the plan could have reset in it.
             if mode == "exhausted":
-                billing["history_uncertain"] = True
                 if "uncertain_since" not in billing:
                     billing["uncertain_since"] = (
                         _number(billing.get("last_fresh_at"))
@@ -1397,6 +1412,7 @@ def apply_out_of_plan_accounting(
             billing.pop("uncertain_since", None)
             billing.pop("uncertain_intervals", None)
             billing.pop("last_fresh_at", None)
+            billing.pop("exhausted_until", None)
             billing.pop("cutoff_at", None)
             summary_providers[provider] = {
                 "status": "included",
@@ -1463,7 +1479,18 @@ def apply_out_of_plan_accounting(
                     ]
         else:
             uncertain_since = _number(billing.pop("uncertain_since", None))
-            if uncertain_since is not None and observed_at is not None:
+            exhausted_until = _number(billing.get("exhausted_until"))
+            plan_held = (
+                exhausted_until is not None
+                and observed_at is not None
+                and (observed_at < exhausted_until)
+            )
+            if (
+                uncertain_since is not None
+                and observed_at is not None
+                and not plan_held
+            ):
+                billing["history_uncertain"] = True
                 intervals = billing.setdefault("uncertain_intervals", [])
                 if not isinstance(intervals, list):
                     billing["uncertain_intervals"] = intervals = []
@@ -1565,6 +1592,11 @@ def apply_out_of_plan_accounting(
             )
         billing["mode"] = "exhausted"
         billing["last_fresh_at"] = observed_at
+        exhausted_until = _exhausted_until(account)
+        if exhausted_until is None:
+            billing.pop("exhausted_until", None)
+        else:
+            billing["exhausted_until"] = exhausted_until
         billing["analysis_last_scan_at"] = observed_at
         _record_analysis_spend(
             analysis_runs,
