@@ -11,6 +11,7 @@ from threading import Thread
 import time
 import unittest
 from unittest.mock import Mock, patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry import context_drift
 from konvu_telemetry.context_drift import (

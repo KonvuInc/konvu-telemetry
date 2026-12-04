@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from scripts.update_pricing import OFFICIAL_MODEL_OVERRIDES, validated_payload
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry import service
 from konvu_telemetry.analytics import (

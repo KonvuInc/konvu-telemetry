@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry.quota_attribution import (
     ANALYSIS_USAGE_RETENTION_SECONDS,

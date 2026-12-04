@@ -6,6 +6,7 @@ import tempfile
 from typing import Iterator
 import unittest
 from unittest.mock import patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry.display import (
     _binding_quota_window,

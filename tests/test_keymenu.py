@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 from konvu_telemetry import keymenu
 from konvu_telemetry.keymenu import Picker

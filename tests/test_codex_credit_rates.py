@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 import sys
 import unittest
+import isolated_home  # noqa: F401  (must load before any test touches the telemetry home)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
