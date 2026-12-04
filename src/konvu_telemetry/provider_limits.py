@@ -16,7 +16,7 @@ import stat
 import subprocess
 import sys
 import time
-from typing import Callable, Literal
+from typing import Callable, Literal, get_args
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -719,6 +719,8 @@ class ProviderLimitPoller:
             "codex": None,
         }
         self._failures = {"claude": 0, "codex": 0}
+        # Counted apart from other failures, so a network blip before a keychain miss cannot clear the limits early.
+        self._sign_in_failures = {"claude": 0, "codex": 0}
         self._snapshots: dict[str, dict[str, object] | None] = {}
         self._failure_reasons: dict[str, FailureReason | None] = {}
         self._error_codes: dict[str, int | None] = {}
@@ -747,8 +749,18 @@ class ProviderLimitPoller:
             observed = _iso_reset(canonical.get("observed_at"))
             if observed is None:
                 continue
-            for display_field in ("status", "failure", "error_code"):
-                canonical.pop(display_field, None)
+            status = canonical.pop("status", None)
+            failure = canonical.pop("failure", None)
+            error_code = canonical.pop("error_code", None)
+            # A restart must not present limits a failed check left stale as current.
+            if status == "stale":
+                self._failure_reasons[provider] = (
+                    failure
+                    if failure in get_args(FailureReason)
+                    else "service_unavailable"
+                )
+                if isinstance(error_code, int) and not isinstance(error_code, bool):
+                    self._error_codes[provider] = error_code
             self._snapshots[provider] = canonical
 
     def _poll_state(self, provider: str) -> dict[str, object]:
@@ -852,8 +864,14 @@ class ProviderLimitPoller:
                         "service_unavailable" if result.snapshot is None else None
                     )
                     self._last_polled_at[provider] = now
+                    self._sign_in_failures[provider] = (
+                        self._sign_in_failures[provider] + 1
+                        if failure in SIGN_IN_FAILURES
+                        else 0
+                    )
                     temporary_auth_failure = (
-                        failure in SIGN_IN_FAILURES and self._failures[provider] + 1 < 3
+                        failure in SIGN_IN_FAILURES
+                        and self._sign_in_failures[provider] < 3
                     )
                     if result.snapshot is not None:
                         self._snapshots[provider] = result.snapshot

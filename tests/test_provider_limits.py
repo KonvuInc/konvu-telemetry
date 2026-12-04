@@ -918,6 +918,49 @@ class ProviderLimitsTests(unittest.TestCase):
             poller.refresh(210)["claude"]["windows"], [{"used_percent": 8.0}]
         )
 
+    def test_a_keychain_miss_after_network_errors_keeps_the_limits(self) -> None:
+        claude = Mock(
+            side_effect=[
+                FetchResult({"windows": [{"used_percent": 7.0}]}),
+                FetchResult(None, failure="network_error"),
+                FetchResult(None, failure="network_error"),
+                FetchResult(None, unavailable=True, failure="credentials_unavailable"),
+            ]
+        )
+        poller = ProviderLimitPoller(
+            claude, Mock(return_value=FetchResult({"windows": []}))
+        )
+
+        poller.refresh(0)
+        poller.refresh(120)
+        poller.refresh(150)
+        kept = poller.refresh(210)["claude"]
+        self.assertEqual(claude.call_count, 4)
+        self.assertEqual(kept["windows"], [{"used_percent": 7.0}])
+        self.assertEqual(kept["status"], "stale")
+
+    def test_a_restart_keeps_stale_limits_stale(self) -> None:
+        stored = {
+            "source": "provider_api",
+            "status": "stale",
+            "failure": "authentication_failed",
+            "error_code": 401,
+            "observed_at": "1970-01-01T00:01:40+00:00",
+            "windows": [{"used_percent": 100.0}],
+            "poll_state": {"next_at": 10_000.0, "last_polled_at": 100.0, "failures": 2},
+        }
+        poller = ProviderLimitPoller(
+            Mock(),
+            Mock(return_value=FetchResult({"windows": []})),
+            initial_snapshots={"claude": stored},
+        )
+
+        restored = poller.refresh(200)["claude"]
+        self.assertEqual(restored["status"], "stale")
+        self.assertEqual(restored["failure"], "authentication_failed")
+        self.assertEqual(restored["error_code"], 401)
+        self.assertEqual(restored["windows"], [{"used_percent": 100.0}])
+
     def test_retry_jitter_stays_within_a_fifth_of_the_delay(self) -> None:
         with patch(
             "konvu_telemetry.provider_limits.random.uniform",
