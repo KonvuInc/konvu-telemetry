@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0.7 - 2026-12-04
 
 - Retry a failed limits check sooner: in about 30 seconds when the check never reached
   Anthropic (no network, keychain not readable yet) and for Codex, doubling from there, with
   jitter. Checks that Anthropic answered keep the two-minute floor.
 - Keep the last Claude and Codex limits through two missed credential reads, as for sign-in
   failures, instead of clearing them on the first one.
+- Keep limits marked as last known after a restart when the last check had failed, instead of
+  showing them as current until the next check.
 
 ## 1.0.6 - 2026-12-03
 
