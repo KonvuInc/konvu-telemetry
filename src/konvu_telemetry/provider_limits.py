@@ -37,6 +37,12 @@ CLAUDE_IDLE_POLL_INTERVAL_SECONDS = 5 * 60.0
 RATE_LIMIT_BACKOFF_SECONDS = 20.0
 RATE_LIMIT_MAX_BACKOFF_SECONDS = 30 * 60.0
 TRANSIENT_FAILURE_MAX_BACKOFF_SECONDS = 15 * 60.0
+# Failures that never reached Anthropic, and Codex's local app-server, retry from 30s instead of the 2-minute poll.
+QUICK_RETRY_SECONDS = 30.0
+QUICK_RETRY_FAILURES = frozenset({"network_error", "credentials_unavailable"})
+TRANSIENT_JITTER_FRACTION = 0.2
+# Kept through two misses: a keychain read can fail while the Mac wakes, and a token can expire until its CLI refreshes it.
+SIGN_IN_FAILURES = frozenset({"authentication_failed", "credentials_unavailable"})
 RATE_LIMIT_JITTER_FRACTION = 0.1
 RATE_LIMIT_MAX_JITTER_SECONDS = 5 * 60.0
 REQUEST_TIMEOUT_SECONDS = 10.0
@@ -677,6 +683,26 @@ def _rate_limit_delay(failures: int, retry_after_seconds: float | None) -> float
     return delay + float(random.uniform(0.0, jitter))
 
 
+def _transient_failure_delay(
+    provider: str,
+    failure: str | None,
+    failures: int,
+    retry_after_seconds: float | None,
+) -> float:
+    """Double from 30s or 2 minutes per consecutive failure, with jitter so retries do not line up."""
+    base = (
+        QUICK_RETRY_SECONDS
+        if provider == "codex" or failure in QUICK_RETRY_FAILURES
+        else POLL_INTERVAL_SECONDS
+    )
+    delay = min(
+        TRANSIENT_FAILURE_MAX_BACKOFF_SECONDS,
+        base * float(2 ** min(max(0, failures - 1), 12)),
+    )
+    delay = max(delay, retry_after_seconds or 0.0)
+    return delay + float(random.uniform(0.0, delay * TRANSIENT_JITTER_FRACTION))
+
+
 class ProviderLimitPoller:
     """Poll each provider while safely retaining the latest authoritative result."""
 
@@ -827,8 +853,7 @@ class ProviderLimitPoller:
                     )
                     self._last_polled_at[provider] = now
                     temporary_auth_failure = (
-                        failure == "authentication_failed"
-                        and self._failures[provider] + 1 < 3
+                        failure in SIGN_IN_FAILURES and self._failures[provider] + 1 < 3
                     )
                     if result.snapshot is not None:
                         self._snapshots[provider] = result.snapshot
@@ -845,7 +870,7 @@ class ProviderLimitPoller:
                         self._failures[provider] = 0
                     elif (
                         result.unavailable
-                        and failure == "authentication_failed"
+                        and failure in SIGN_IN_FAILURES
                         and not temporary_auth_failure
                     ):
                         self._failures[provider] = max(3, self._failures[provider] + 1)
@@ -861,26 +886,17 @@ class ProviderLimitPoller:
                             if provider == "claude"
                             else POLL_INTERVAL_SECONDS
                         )
-                    else:
-                        failure_delay = min(
-                            TRANSIENT_FAILURE_MAX_BACKOFF_SECONDS,
-                            POLL_INTERVAL_SECONDS
-                            * (2 ** max(0, self._failures[provider] - 1)),
+                    elif result.failure == "rate_limited":
+                        delay = _rate_limit_delay(
+                            self._failures[provider], result.retry_after_seconds
                         )
-                        if provider == "claude":
-                            failure_delay = max(
-                                failure_delay, CLAUDE_ACTIVE_POLL_INTERVAL_SECONDS
-                            )
-                        if result.failure == "rate_limited":
-                            delay = _rate_limit_delay(
-                                self._failures[provider], result.retry_after_seconds
-                            )
-                        else:
-                            delay = max(
-                                POLL_INTERVAL_SECONDS,
-                                failure_delay,
-                                result.retry_after_seconds or 0.0,
-                            )
+                    else:
+                        delay = _transient_failure_delay(
+                            provider,
+                            failure,
+                            self._failures[provider],
+                            result.retry_after_seconds,
+                        )
                     self._next_at[provider] = now + delay
                     if failure is not None:
                         LOGGER.warning(
