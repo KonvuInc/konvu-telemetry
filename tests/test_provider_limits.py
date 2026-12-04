@@ -73,6 +73,14 @@ class FakeResponse:
 
 
 class ProviderLimitsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Retry jitter off by default so backoff timings are exact.
+        jitter = patch(
+            "konvu_telemetry.provider_limits.random.uniform", return_value=0.0
+        )
+        jitter.start()
+        self.addCleanup(jitter.stop)
+
     def test_claude_decodes_provider_percentage_points(self) -> None:
         snapshot = decode_claude_usage(
             {
@@ -875,16 +883,98 @@ class ProviderLimitsTests(unittest.TestCase):
             Mock(return_value=FetchResult({"windows": []})), codex
         )
 
-        poller.refresh(0)  # first failure, wait 120s
-        poller.refresh(120)  # second, wait 240s
-        poller.refresh(240)
+        poller.refresh(0)  # first failure, wait 30s
+        poller.refresh(30)  # second, wait 60s
+        poller.refresh(60)
         self.assertEqual(codex.call_count, 2)
-        poller.refresh(360)  # third, wait 480s
+        poller.refresh(90)  # third, wait 120s
         self.assertEqual(codex.call_count, 3)
-        poller.refresh(839)
+        poller.refresh(209)
         self.assertEqual(codex.call_count, 3)
-        poller.refresh(840)
+        poller.refresh(210)
         self.assertEqual(codex.call_count, 4)
+
+    def test_a_failure_that_never_reached_claude_retries_in_30_seconds(self) -> None:
+        claude = Mock(
+            side_effect=[
+                FetchResult({"windows": [{"used_percent": 7.0}]}),
+                FetchResult(None, failure="network_error"),
+                FetchResult(None, unavailable=True, failure="credentials_unavailable"),
+                FetchResult({"windows": [{"used_percent": 8.0}]}),
+            ]
+        )
+        poller = ProviderLimitPoller(
+            claude, Mock(return_value=FetchResult({"windows": []}))
+        )
+
+        poller.refresh(0)
+        poller.refresh(120)  # network error, wait 30s
+        kept = poller.refresh(150)["claude"]  # keychain miss, wait 60s
+        self.assertEqual(kept["windows"], [{"used_percent": 7.0}])
+        self.assertEqual(kept["status"], "stale")
+        poller.refresh(209)
+        self.assertEqual(claude.call_count, 3)
+        self.assertEqual(
+            poller.refresh(210)["claude"]["windows"], [{"used_percent": 8.0}]
+        )
+
+    def test_a_keychain_miss_after_network_errors_keeps_the_limits(self) -> None:
+        claude = Mock(
+            side_effect=[
+                FetchResult({"windows": [{"used_percent": 7.0}]}),
+                FetchResult(None, failure="network_error"),
+                FetchResult(None, failure="network_error"),
+                FetchResult(None, unavailable=True, failure="credentials_unavailable"),
+            ]
+        )
+        poller = ProviderLimitPoller(
+            claude, Mock(return_value=FetchResult({"windows": []}))
+        )
+
+        poller.refresh(0)
+        poller.refresh(120)
+        poller.refresh(150)
+        kept = poller.refresh(210)["claude"]
+        self.assertEqual(claude.call_count, 4)
+        self.assertEqual(kept["windows"], [{"used_percent": 7.0}])
+        self.assertEqual(kept["status"], "stale")
+
+    def test_a_restart_keeps_stale_limits_stale(self) -> None:
+        stored = {
+            "source": "provider_api",
+            "status": "stale",
+            "failure": "authentication_failed",
+            "error_code": 401,
+            "observed_at": "1970-01-01T00:01:40+00:00",
+            "windows": [{"used_percent": 100.0}],
+            "poll_state": {"next_at": 10_000.0, "last_polled_at": 100.0, "failures": 2},
+        }
+        poller = ProviderLimitPoller(
+            Mock(),
+            Mock(return_value=FetchResult({"windows": []})),
+            initial_snapshots={"claude": stored},
+        )
+
+        restored = poller.refresh(200)["claude"]
+        self.assertEqual(restored["status"], "stale")
+        self.assertEqual(restored["failure"], "authentication_failed")
+        self.assertEqual(restored["error_code"], 401)
+        self.assertEqual(restored["windows"], [{"used_percent": 100.0}])
+
+    def test_retry_jitter_stays_within_a_fifth_of_the_delay(self) -> None:
+        with patch(
+            "konvu_telemetry.provider_limits.random.uniform",
+            side_effect=lambda low, high: high,
+        ):
+            self.assertEqual(
+                provider_limits._transient_failure_delay("codex", None, 1, None), 36.0
+            )
+            self.assertEqual(
+                provider_limits._transient_failure_delay(
+                    "claude", "provider_error", 2, None
+                ),
+                288.0,
+            )
 
     def test_a_success_after_unavailable_results_resets_the_backoff(self) -> None:
         codex = Mock(
